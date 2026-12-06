@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+venv/
+dissys/
+.venv/
+*.csv
+*.log

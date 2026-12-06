@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package monitor;
+
+service Monitor {
+  // Client gửi định kỳ một lô số liệu giám sát (unary RPC)
+  rpc SendMetrics (MetricBatch) returns (Ack) {}
+
+  // Kênh lệnh hai chiều (bidirectional streaming), đúng prototype của lab:
+  //   client -> server: CommandResponse (tin đầu tiên dùng để đăng ký hostname)
+  //   server -> client: CommandRequest (lệnh được đẩy xuống ngay khi có)
+  rpc CommandStream (stream CommandResponse) returns (stream CommandRequest) {}
+}
+
+// Một điểm dữ liệu theo đúng cấu trúc (time, hostname, metric, value)
+message Metric {
+  int64  time     = 1;  // unix epoch (giây)
+  string hostname = 2;
+  string metric   = 3;  // cpu, memory, disk read, disk write, net in, net out (khớp tên trong config etcd)
+  double value    = 4;
+}
+
+message MetricBatch {
+  repeated Metric metrics = 1;
+}
+
+message Ack {
+  bool   ok      = 1;
+  string message = 2;
+}
+
+message CommandRequest {
+  string id      = 1;
+  string command = 2;  // "ping" | "pause" | "resume" | "exec <shell cmd>"
+}
+
+message CommandResponse {
+  string hostname = 1;
+  string id       = 2;  // rỗng ở tin đăng ký đầu tiên
+  bool   success  = 3;
+  string output   = 4;
+}

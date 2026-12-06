@@ -1,0 +1,5 @@
+{
+  "interval": 5,
+  "metrics": ["cpu", "memory", "disk read", "disk write", "net in", "net out"],
+  "plugins": ["plugin.dedup.DedupPlugin"]
+}
