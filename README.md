@@ -139,3 +139,48 @@ kubectl exec -it kafka-0 -n kafka -- /opt/kafka/bin/kafka-console-consumer.sh --
 kubectl exec -it kafka-0 -n kafka -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic monitor-commands
 ```
 Lưu ý: consumer của server dùng `auto.offset.reset=latest` → lệnh gửi **trước** khi server khởi động xong (khoảng 5s đầu) sẽ bị bỏ qua.
+
+---
+
+## Plugin và app phân tích (bạn C)
+
+### Plugin (`plugin/`)
+
+| File | Nội dung |
+|---|---|
+| `plugin/base.py` | `BasePlugin`: `initialize(config)`, `run(record) -> dict \| None` (None = chặn), `finalize()` |
+| `plugin/manager.py` | `PluginManager`: `load(paths, config)`, `reload(paths, config)`, `process(record)`, `finalize_all()`. Plugin lỗi chỉ bị bỏ qua, agent không chết |
+| `plugin/dedup.py` | `DedupPlugin`: số liệu giống hệt lần gửi trước (theo hostname + metric) thì không gửi |
+| `plugin/threshold.py` | `ThresholdPlugin`: in cảnh báo khi `cpu > 80`, `memory > 90` (đổi bằng khóa `"thresholds"` trong config) |
+| `plugin/hello.py` | `HelloPlugin`: plugin đơn giản nhất theo đề, chỉ đếm bản ghi |
+| `plugin/test_plugins.py` | Test không cần gRPC/etcd/Kafka: `python -m plugin.test_plugins` |
+
+Khóa tùy chọn trong config etcd: `"dedup_tolerance"` (mặc định 0), `"dedup_max_skip"` (mặc định 0 = chặn mãi), `"thresholds"`.
+
+**Gắn vào agent (bạn B), trong `metrics_loop()` trước `stub.SendMetrics()`:**
+```python
+from plugin.manager import PluginManager
+manager = PluginManager()
+manager.load(config["plugins"], config)          # lúc agent khởi động
+
+metrics = []
+for m in collect(self.hostname, self.iface, config["metrics"]):
+    record = {"time": m.time, "hostname": m.hostname, "metric": m.metric, "value": m.value}
+    record = manager.process(record)             # None = bị plugin chặn
+    if record is not None:
+        metrics.append(monitor_pb2.Metric(**record))
+# metrics rỗng thì bỏ qua SendMetrics
+
+manager.reload(new_config["plugins"], new_config)  # trong callback khi config etcd đổi
+manager.finalize_all()                             # khi agent tắt
+```
+
+### App phân tích (`analysis/analysis.py`)
+
+```bash
+python -m analysis.analysis                    # trên master, sau khi update_hosts.sh
+python -m analysis.analysis --from-beginning   # đọc cả dữ liệu cũ
+```
+Đọc `monitor-data` (`group.id=analysis-group`, `latest`), in mỗi bản ghi một dòng.
+Gõ `<hostname|all> <lệnh>` (vd `master ping`) để gửi lệnh vào `monitor-commands`; `table` xem bảng số liệu mới nhất từng máy; `quiet` tắt in từng dòng; `quit` thoát.
+Kết quả lệnh (vd `pong from master`) hiện ở console của server.
