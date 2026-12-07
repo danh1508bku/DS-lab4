@@ -184,3 +184,28 @@ python -m analysis.analysis --from-beginning   # đọc cả dữ liệu cũ
 Đọc `monitor-data` (`group.id=analysis-group`, `latest`), in mỗi bản ghi một dòng.
 Gõ `<hostname|all> <lệnh>` (vd `master ping`) để gửi lệnh vào `monitor-commands`; `table` xem bảng số liệu mới nhất từng máy; `quiet` tắt in từng dòng; `quit` thoát.
 Kết quả lệnh (vd `pong from master`) hiện ở console của server.
+
+---
+
+## etcd: config động + heartbeat (bạn B, Lab 3)
+
+| File | Nội dung |
+|---|---|
+| `agent/rwlock.py` | `ReadWriteLock`: nhiều luồng đọc cùng lúc, ghi độc quyền (`with lock.read()` / `with lock.write()`) |
+| `agent/etcd_config.py` | `ConfigStore` (đọc + watch `/monitor/config/<HOST>`, trộn mặc định, JSON sai thì giữ cũ) và `Heartbeat` (lease TTL 5s, refresh 2.5s) |
+| `agent/agent.py` | Mỗi vòng gửi đọc `interval`/`metrics` từ config, cho bản ghi qua `PluginManager`; config đổi `plugins` thì `reload` |
+| `server/heartbeat_monitor.py` | `HeartbeatMonitor`: Put = alive, Delete = dead; in bảng "Global view" mỗi 10s |
+
+Không nối được etcd: agent vẫn chạy với mặc định (interval 5, đủ metric, không plugin).
+Config thiếu khóa nào thì giữ mặc định của khóa đó (thiếu `plugins` = không plugin).
+
+Demo (trên master):
+```bash
+# bước 4: đổi interval
+kubectl exec -it etcd-0 -n etcd -- etcdctl put /monitor/config/master '{"interval": 10, "plugins": ["plugin.dedup.DedupPlugin"]}'
+# bước 5: đổi plugin
+kubectl exec -it etcd-0 -n etcd -- etcdctl put /monitor/config/master '{"interval": 5, "plugins": ["plugin.dedup.DedupPlugin", "plugin.threshold.ThresholdPlugin"]}'
+# bước 6: Ctrl+C agent -> lease bị revoke, server báo dead NGAY
+#         kill -9 <pid agent> (hoặc đóng terminal) -> không ai revoke, ~5s sau lease hết hạn, server báo dead
+kubectl exec -it etcd-0 -n etcd -- etcdctl get --prefix /monitor/heartbeat/ --keys-only
+```
